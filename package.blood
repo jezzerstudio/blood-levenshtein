@@ -1,0 +1,6 @@
+Package {
+    name: "levenshtein"
+    version: "0.1.0"
+    entry: "levenshtein.main"
+    ffi: Ffi {}
+}

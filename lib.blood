@@ -1,0 +1,209 @@
+namespace levenshtein
+
+// levenshtein: edit distance and did-you-mean suggestions for
+// Blood 0.0.28. Distances count Unicode code points, not bytes.
+
+fn code_points(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let u: u32 = c
+        out.push(u)
+    }
+    out
+}
+
+fn min3(a: u64, b: u64, c: u64) -> u64 {
+    let m = if a < b { a } else { b }
+    if m < c { m } else { c }
+}
+
+// Classic Levenshtein distance (insert/delete/substitute, cost 1).
+pub fn distance(a: str, b: str) -> u64 {
+    let xs = code_points(a)
+    let ys = code_points(b)
+    let prev: Vec<u64> = []
+    let j: u64 = 0u64
+    while j <= ys.len() { prev.push(j); j += 1u64 }
+    let i: u64 = 1u64
+    while i <= xs.len() {
+        let cur: Vec<u64> = [i]
+        let k: u64 = 1u64
+        while k <= ys.len() {
+            let cost: u64 = if xs[i - 1u64] == ys[k - 1u64] { 0u64 } else { 1u64 }
+            cur.push(min3(prev[k] + 1u64, cur[k - 1u64] + 1u64, prev[k - 1u64] + cost))
+            k += 1u64
+        }
+        prev = cur
+        i += 1u64
+    }
+    prev[ys.len()]
+}
+
+// Damerau-Levenshtein (optimal string alignment): like distance(),
+// plus swapping two adjacent characters costs 1.
+pub fn damerau(a: str, b: str) -> u64 {
+    let xs = code_points(a)
+    let ys = code_points(b)
+    let rows = xs.len() + 1u64
+    let cols = ys.len() + 1u64
+    let grid: Vec<u64> = []
+    let i: u64 = 0u64
+    while i < rows {
+        let j: u64 = 0u64
+        while j < cols {
+            grid.push(if j == 0u64 { i } else if i == 0u64 { j } else { 0u64 })
+            j += 1u64
+        }
+        i += 1u64
+    }
+    i = 1u64
+    while i < rows {
+        let j: u64 = 1u64
+        while j < cols {
+            let cost: u64 = if xs[i - 1u64] == ys[j - 1u64] { 0u64 } else { 1u64 }
+            let best = min3(
+                grid[(i - 1u64) * cols + j] + 1u64,
+                grid[i * cols + j - 1u64] + 1u64,
+                grid[(i - 1u64) * cols + j - 1u64] + cost,
+            )
+            if i > 1u64 && j > 1u64
+                && xs[i - 1u64] == ys[j - 2u64]
+                && xs[i - 2u64] == ys[j - 1u64] {
+                let swap = grid[(i - 2u64) * cols + j - 2u64] + 1u64
+                if swap < best { best = swap }
+            }
+            grid[i * cols + j] = best
+            j += 1u64
+        }
+        i += 1u64
+    }
+    grid[(rows - 1u64) * cols + cols - 1u64]
+}
+
+// Similarity in [0.0, 1.0]: 1 - distance / max length.
+// Two empty strings are identical (1.0).
+pub fn similarity(a: str, b: str) -> f64 {
+    let la = code_points(a).len()
+    let lb = code_points(b).len()
+    let longest = if la > lb { la } else { lb }
+    if longest == 0u64 { return 1.0 }
+    1.0 - distance(a, b).to_f64() / longest.to_f64()
+}
+
+pub struct Scored {
+    word: str,
+    distance: u64,
+}
+
+// Candidates ranked by distance, then alphabetically for stable output.
+pub fn rank(word: str, candidates: Vec<str>) -> Vec<Scored> {
+    let out: Vec<Scored> = []
+    for c in candidates {
+        out.push(Scored { word: c.clone(), distance: distance(word, c) })
+    }
+    // Selection sort: candidate lists here are dictionary-sized, and
+    // this keeps the ordering rule explicit.
+    let i: u64 = 0u64
+    while i < out.len() {
+        let best = i
+        let j = i + 1u64
+        while j < out.len() {
+            if out[j].distance < out[best].distance
+                || (out[j].distance == out[best].distance && out[j].word < out[best].word) {
+                best = j
+            }
+            j += 1u64
+        }
+        if best != i {
+            let tmp_word = out[i].word.clone()
+            let tmp_dist = out[i].distance
+            out[i].word = out[best].word.clone()
+            out[i].distance = out[best].distance
+            out[best].word = tmp_word
+            out[best].distance = tmp_dist
+        }
+        i += 1u64
+    }
+    out
+}
+
+// The closest candidate, or .None for an empty list. Ties go to the
+// alphabetically first candidate.
+pub fn closest(word: str, candidates: Vec<str>) -> Option<str> {
+    let ranked = rank(word, candidates)
+    if ranked.len() == 0u64 { return .None }
+    .Some(ranked[0].word.clone())
+}
+
+// Closest candidate only if within max_distance edits (did-you-mean
+// with a cutoff, so unrelated words suggest nothing).
+pub fn closest_within(word: str, candidates: Vec<str>, max_distance: u64) -> Option<str> {
+    let ranked = rank(word, candidates)
+    if ranked.len() == 0u64 || ranked[0].distance > max_distance { return .None }
+    .Some(ranked[0].word.clone())
+}
+
+// Up to `limit` suggestions within max_distance edits, best first.
+pub fn suggestions(word: str, candidates: Vec<str>, max_distance: u64, limit: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in rank(word, candidates) {
+        if out.len() >= limit { break }
+        if s.distance <= max_distance { out.push(s.word.clone()) }
+    }
+    out
+}
+
+test "classic distances" {
+    assert distance("kitten", "sitting") == 3u64
+    assert distance("flaw", "lawn") == 2u64
+    assert distance("", "") == 0u64
+    assert distance("", "abc") == 3u64
+    assert distance("abc", "") == 3u64
+    assert distance("same", "same") == 0u64
+    assert distance("gumbo", "gambol") == 2u64
+}
+
+test "damerau transpositions" {
+    assert distance("ab", "ba") == 2u64
+    assert damerau("ab", "ba") == 1u64
+    assert damerau("ca", "abc") == 3u64  // OSA variant; unrestricted DL would be 2
+    assert damerau("kitten", "sitting") == 3u64
+    assert damerau("form", "from") == 1u64
+    assert damerau("", "ab") == 2u64
+}
+
+test "similarity bounds and symmetry" {
+    assert similarity("", "") == 1.0
+    assert similarity("abc", "abc") == 1.0
+    assert similarity("abc", "xyz") == 0.0
+    assert similarity("kitten", "sitting") > 0.5
+    assert similarity("kitten", "sitting") < 0.6
+    let pairs: Vec<str> = ["hello", "hallo", "world", "word", "blood", "flood"]
+    let i: u64 = 0u64
+    while i + 1u64 < pairs.len() {
+        let a = pairs[i].clone()
+        let b = pairs[i + 1u64].clone()
+        assert distance(a, b) == distance(b, a)
+        assert similarity(a, b) == similarity(b, a)
+        assert similarity(a, b) >= 0.0 && similarity(a, b) <= 1.0
+        i += 2u64
+    }
+}
+
+test "closest match did-you-mean" {
+    let words: Vec<str> = ["commit", "compile", "complete", "delete", "push"]
+    assert closest("comit", words) == .Some("commit")
+    assert closest("compil", words) == .Some("compile")
+    assert closest("xyz", []).is_none()
+    assert closest_within("comit", words, 2u64) == .Some("commit")
+    assert closest_within("zzzzzz", words, 2u64).is_none()
+    let sugg = suggestions("comple", words, 3u64, 2u64)
+    assert sugg.len() == 2u64 && sugg[0] == "compile" && sugg[1] == "complete"
+}
+
+test "unicode counts code points" {
+    assert distance("café", "cafe") == 1u64
+    assert distance("naïve", "naive") == 1u64
+    assert distance("日本", "日本語") == 1u64
+    assert similarity("café", "café") == 1.0
+}

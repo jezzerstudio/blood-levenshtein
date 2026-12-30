@@ -1,0 +1,49 @@
+namespace levenshtein
+
+pub fn usage() -> str {
+    "levenshtein 0.1.0 -- edit distance tools (Blood 0.0.28)\nusage: levenshtein A B                  distance, damerau, similarity\n       levenshtein --closest WORD FILE  closest word from FILE (one per line)\n       levenshtein --help | --version\n"
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.os.Libc } fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0u64 || args[0] == "--help" || args[0] == "-h" {
+            std.sys.Stdio.write_out(usage())?
+            return
+        }
+        if args[0] == "--version" || args[0] == "-V" {
+            std.sys.Stdio.write_out("levenshtein 0.1.0\n")?
+            return
+        }
+        if args[0] == "--closest" && args.len() >= 3u64 {
+            let loaded: Option<str> = try std.sys.Fs.read_text(args[2])
+            if loaded is .Some(text) {
+                let words: Vec<str> = []
+                for line in text.lines() {
+                    let w = line.trim().clone()
+                    if w != "" { words.push(w) }
+                }
+                let best = closest(args[1], words)
+                if best is .Some(v) {
+                    std.sys.Stdio.write_out("${v}\n")?
+                } else {
+                    std.sys.Stdio.eprintln("levenshtein: no candidates in ${args[2]}")
+                    std.os.exit(1u8)
+                }
+            } else {
+                std.sys.Stdio.eprintln("levenshtein: cannot read ${args[2]}")
+                std.os.exit(1u8)
+            }
+            return
+        }
+        if args.len() >= 2u64 {
+            let d = distance(args[0], args[1])
+            let dm = damerau(args[0], args[1])
+            let sim = similarity(args[0], args[1])
+            std.sys.Stdio.write_out("distance=${d} damerau=${dm} similarity=${sim}\n")?
+        } else {
+            std.sys.Stdio.eprintln(usage())
+            std.os.exit(2u8)
+        }
+    }
+}
